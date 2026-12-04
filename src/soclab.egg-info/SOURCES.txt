@@ -1,0 +1,17 @@
+LICENSE
+README.md
+pyproject.toml
+src/soclab/__init__.py
+src/soclab.egg-info/PKG-INFO
+src/soclab.egg-info/SOURCES.txt
+src/soclab.egg-info/dependency_links.txt
+src/soclab.egg-info/requires.txt
+src/soclab.egg-info/top_level.txt
+src/soclab/alerting/__init__.py
+src/soclab/cli/__init__.py
+src/soclab/collectors/__init__.py
+src/soclab/detection/__init__.py
+src/soclab/parsers/__init__.py
+src/soclab/schema/__init__.py
+src/soclab/storage/__init__.py
+tests/test_smoke.py
