@@ -60,13 +60,15 @@ The project uses `0.x` versions until the core model is stable. Breaking changes
 - `docs/PROJECT_SCOPE.md` — purpose, planned functionality, limits, and requirements.
 - `docs/ARCHITECTURE.md` — modular architecture, conceptual model, data flow, extension points, decisions.
 - `docs/ROADMAP.md` — this document.
-- `LICENSE` — MIT, with the copyright holder confirmed.
+- `LICENSE` — MIT, with the copyright holder confirmed (`Copyright (c) 2026 Ana Nunes`, already in root).
+- `.gitignore` — minimal Python, virtual environment, test/lint cache, SQLite, and local/personal config exclusions (keeping shared `.vscode/` configs trackable).
 
 **Exit criteria**
 
-- The four documents are reviewed and approved by the project owner.
-- The open decisions listed in `ARCHITECTURE.md` (Section 14) that block v0.1 are resolved or consciously deferred.
-- The documents are consistent with one another in terminology and status labels.
+- The four documents (`README.md`, [`PROJECT_SCOPE.md`](PROJECT_SCOPE.md), [`ARCHITECTURE.md`](ARCHITECTURE.md), `ROADMAP.md`) and `.gitignore` / `LICENSE` are reviewed and approved by the project owner.
+- All relative internal links and section anchors resolve cleanly.
+- Phase-0-blocking architectural decisions (explicit reusable `source_id` for deterministic `event.id`, canonical `detection.group_key` serialization for `detection.id`, non-overlapping `[t0, t0 + window)` `threshold` windows emitting only on window close, explicit `--default-year` / `--source-tz` UTC normalization, canonical schema core/required rules, Windows + Linux portability with LF/CRLF test coverage, and SOAR dry-run scope boundary) are resolved across all documents; remaining implementation-level choices in [`ARCHITECTURE.md`](ARCHITECTURE.md#open-decisions) are consciously deferred to v0.1.
+- The documents are consistent with one another in terminology, scope boundaries, and status labels.
 
 ---
 
@@ -78,13 +80,13 @@ The project uses `0.x` versions until the core model is stable. Breaking changes
 
 | # | Deliverable | Notes |
 |---|---|---|
-| 1.1 | Repository scaffolding: `pyproject.toml`, package layout, Ruff, pytest, CI workflow | Foundation for everything else |
-| 1.2 | `schema` module: event, detection, and alert definitions; schema version; validation | Includes mandatory `data_origin` |
-| 1.3 | `collectors`: local file collector | Batch only; declared data origin required |
-| 1.4 | `parsers`: Linux authentication log (SSH records) and JSON Lines | Timestamp assumptions explicit and tested |
-| 1.5 | Deterministic event IDs and idempotent ingestion | No duplicates on re-run |
-| 1.6 | `storage`: SQLite persistence for events, detections, alerts | Single access point to the database |
-| 1.7 | `detection`: YAML rule loading, validation, and `match` and `threshold` evaluation | Event-time semantics; safe loading |
+| 1.1 | Repository scaffolding: `pyproject.toml`, package layout, Ruff, pytest, CI workflow (Linux + Windows) | Foundation for everything else |
+| 1.2 | `schema` module: event, detection, and alert definitions; schema version; validation | Includes mandatory `soclab.data_origin` |
+| 1.3 | `collectors`: local file collector | Batch only; mandatory `soclab.data_origin` and explicit `source_id`; cross-platform paths |
+| 1.4 | `parsers`: Linux authentication log (SSH records) and JSON Lines | Explicit `--default-year` & `--source-tz`; UTC ISO 8601; fails clearly if missing |
+| 1.5 | Deterministic event IDs and idempotent ingestion | Explicit `source_id` + position + content hash; independent of cwd/paths |
+| 1.6 | `storage`: SQLite persistence for events, detections, alerts | Single access point; explicit connection closure |
+| 1.7 | `detection`: YAML rule loading, validation, and `match` and `threshold` evaluation | Non-overlapping `[t0, t0 + window)` windows (emit on close); safe loading |
 | 1.8 | ATT&CK metadata on rules, propagated to detections and alerts | ID format validation only |
 | 1.9 | `alerting`: deduplication and lifecycle (new, acknowledged, closed) | Dedup policy documented |
 | 1.10 | `cli`: run pipeline; list, show, and export events, detections, alerts | Data origin shown in every output |
@@ -92,13 +94,13 @@ The project uses `0.x` versions until the core model is stable. Breaking changes
 | 1.12 | Initial rule set: at least one `match` and one `threshold` rule, each with ATT&CK metadata | Small and tested |
 | 1.13 | Documentation update: status tables, usage instructions that reflect real behavior | Only after the code works |
 
-**Exit criteria** (mirrors `PROJECT_SCOPE.md`, Section 10)
+**Exit criteria** (mirrors [`PROJECT_SCOPE.md`, Section 10](PROJECT_SCOPE.md#10-acceptance-criteria-for-v01))
 
 - Requirements FR-01 to FR-13 are met, each with at least one automated test.
 - End-to-end run on a fixture produces detections and alerts identical to the committed expected output.
 - Re-running on the same input yields identical results and no duplicates.
 - Malformed lines and invalid rules have tested, explicit error behavior.
-- CI passes tests and linting.
+- CI passes tests and linting on both Linux and Windows (including LF and CRLF fixture handling).
 - All documentation matches the code.
 
 **Explicitly not in this phase:** incidents, scenarios, any external integration, SOAR, dashboards, continuous ingestion.
@@ -145,8 +147,8 @@ The project uses `0.x` versions until the core model is stable. Breaking changes
 
 **Exit criteria**
 
-- Sample `eve.json` data flows through the pipeline to stored events, with tests.
-- Third-party alerts are never presented as native detections.
+- Sample `eve.json` data (including malformed record cases) flows through the pipeline to stored events in offline tests on Linux and Windows, without requiring Suricata installed.
+- Third-party alerts are never presented as native detections (provenance and `external` promotion path tested).
 - The core modules required no changes other than documented schema evolution.
 
 ---
@@ -167,8 +169,8 @@ The project uses `0.x` versions until the core model is stable. Breaking changes
 
 **Exit criteria**
 
-- Sample Wazuh data flows through the pipeline with tests.
-- The project still runs fully without Wazuh installed.
+- Sample Wazuh data (including malformed record cases) flows through the pipeline in offline tests on Linux and Windows.
+- The project still runs fully without Wazuh installed or running.
 - Correlation across Suricata and Wazuh data is demonstrated only through labeled data in a scenario.
 
 ---
@@ -190,7 +192,7 @@ The project uses `0.x` versions until the core model is stable. Breaking changes
 
 **Exit criteria**
 
-- Supported Sigma rules convert, validate, and produce detections in tests.
+- Supported Sigma rules convert, validate, and produce expected detections in offline tests on Linux and Windows.
 - Unsupported constructs fail loudly rather than being silently ignored.
 
 ---
@@ -208,12 +210,12 @@ The project uses `0.x` versions until the core model is stable. Breaking changes
 | 6.3 | `dry_run` execution mode as the default; output labeled as **simulated** |
 | 6.4 | Audit log of what each playbook would do |
 | 6.5 | Tests proving dry-run mode makes no external calls and no system changes |
-| 6.6 | A separate scope decision, documented, before any live action is considered |
+| 6.6 | Explicit documentation keeping live actions out of scope unless a separate scope decision is approved |
 
 **Exit criteria**
 
-- Playbooks run in dry-run mode, deterministically, with simulated results clearly marked.
-- No live action exists in this phase.
+- Playbooks run in dry-run mode only, deterministically, with simulated results clearly marked.
+- No live action exists in this phase or in the approved roadmap.
 
 ---
 
@@ -238,4 +240,4 @@ These ideas are recorded so they are not forgotten, but they carry no commitment
 - The roadmap is reviewed at the end of every phase.
 - Status labels change only when the Definition of Done is met.
 - Items may be reordered, split, or dropped; changes and their reasons are recorded in the project history.
-- The README status table and this roadmap must always agree.
+- The [README status table](../README.md#project-status) and this roadmap must always agree.

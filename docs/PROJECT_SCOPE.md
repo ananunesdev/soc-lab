@@ -108,7 +108,7 @@ See [Section 6, Out of Scope](#6-out-of-scope).
 | F-30 | Suricata integration: ingest `eve.json` events and alerts | v0.3 | 📋 Planned |
 | F-31 | Wazuh integration: ingest Wazuh alerts and events | v0.4 | 📋 Planned |
 | F-32 | Sigma support: convert Sigma rules into the internal rule format using a field mapping to the canonical schema | v0.5 | 📋 Planned |
-| F-33 | SOAR playbooks, executed in **dry-run mode only** at first | v0.6 | 📋 Planned |
+| F-33 | SOAR playbooks, executed strictly in **dry-run mode only** (live actions out of scope) | v0.6 | 📋 Planned |
 | F-40 | Automatic correlation of alerts into incidents | — | 💡 Under evaluation |
 | F-41 | Continuous ingestion (file tailing) | — | 💡 Under evaluation |
 | F-42 | Web dashboard or HTTP API | — | 💡 Under evaluation |
@@ -135,7 +135,7 @@ The following are excluded from the project, not merely postponed:
 - Production-grade monitoring, high availability, or scalability to enterprise log volumes.
 - Replacing or competing with a SIEM, EDR, NDR, or any of the integrated tools.
 - Offensive tooling: exploit code, malware, payload generation, or attack automation.
-- Active or destructive response against real systems (for example, blocking, isolating, or deleting) in any early version. SOAR work begins in dry-run mode, and any later real action requires a separate scope decision.
+- Active, destructive, or live response actions against real systems (for example, blocking, isolating, modifying host or network state, or deleting). SOAR support in v0.6 is strictly limited to dry-run simulation; any future live action is outside the approved scope and requires a separate scope decision.
 - Packet capture and deep packet inspection (delegated to Suricata).
 - User management, authentication, multi-tenancy, or role-based access control.
 - Distribution of third-party rule sets or datasets without a verified, compatible license.
@@ -150,12 +150,12 @@ The following are excluded from the project, not merely postponed:
 | ID | Requirement | Verification |
 |---|---|---|
 | FR-01 | The system shall read log files from a user-specified local path. | Unit and integration tests |
-| FR-02 | The user shall declare the data origin (`real`, `lab`, or `synthetic`) when ingesting data; ingestion without it shall be rejected. | Test |
-| FR-03 | The system shall convert supported log lines into events that conform to the canonical schema and shall retain the original raw line. | Golden-file tests |
+| FR-02 | The user shall declare both the data origin (`real`, `lab`, or `synthetic`) and an explicit, stable `source_id` when ingesting data; ingestion without either shall be rejected. | Test |
+| FR-03 | The system shall convert supported log lines into events conforming to the canonical schema (normalizing timestamps to UTC ISO 8601 using explicit `--default-year` and `--source-tz` inputs when omitted by the source, failing clearly if required inputs are missing) and shall retain the original raw line. | Golden-file tests |
 | FR-04 | Lines that cannot be parsed shall be counted and reported, never silently discarded. | Test |
-| FR-05 | Event identifiers shall be deterministic so that re-ingesting the same input does not create duplicates. | Test |
+| FR-05 | Event identifiers shall be deterministic (derived from the explicit `source_id` reused across re-ingestions, event position, and raw content hash — never working directories, absolute paths, or temporary identifiers) so that identical lines at different positions remain distinct while re-ingesting the same source is idempotent even across file moves or appends. | Test |
 | FR-06 | Rules shall be loaded from YAML using safe loading and validated; invalid rules shall produce clear errors and shall not be partially applied. | Test |
-| FR-07 | The engine shall evaluate `match` rules against single events and `threshold` rules over a time window with grouping. | Test with fixtures |
+| FR-07 | The engine shall evaluate `match` rules against single events and `threshold` rules over non-overlapping `[t0, t0 + window)` event-time windows anchored on the first event of each group, assigning each event to a single window and emitting at most one detection only when the window closes (including in batch processing) if the count reaches the threshold. | Test with fixtures |
 | FR-08 | Each detection shall reference its rule (with version), its evidence event IDs, and the ATT&CK metadata defined by the rule. | Test |
 | FR-09 | ATT&CK identifiers in rules shall be format-validated (tactic `TA####`, technique `T####`, sub-technique `T####.###`). | Test |
 | FR-10 | Alerts shall be generated from detections, deduplicated by a documented key and window, and support the states new, acknowledged, and closed. | Test |
@@ -175,7 +175,7 @@ The following are excluded from the project, not merely postponed:
 | NFR-06 | **Safe input handling.** Log content and rule files are untrusted: no code evaluation, safe YAML loading, and attention to regular-expression performance. |
 | NFR-07 | **Traceability.** Every detection and alert shall be traceable to its evidence events and, through them, to the original log line. |
 | NFR-08 | **Documentation parity.** Documentation shall not describe behavior the code does not have. Status labels shall be updated in the same change that alters the code. |
-| NFR-09 | **Portability.** Linux is the primary platform; macOS and Windows are best-effort. |
+| NFR-09 | **Portability.** Windows and Linux are both officially supported local platforms, without requiring Docker, WSL, virtual machines, or external services. |
 
 ### 7.3 Technical requirements
 
@@ -194,7 +194,7 @@ The following are excluded from the project, not merely postponed:
 
 ## 8. Data Policy
 
-- Every event carries a mandatory `data_origin` field: `real`, `lab`, or `synthetic`.
+- Every event carries a mandatory `soclab.data_origin` field: `real`, `lab`, or `synthetic`.
 - Detections, alerts, incidents, and scenarios inherit and display the origin of their source data.
 - Real logs shall not be committed to the repository. The repository contains only `synthetic` or `lab` data.
 - Dry-run or simulated outputs (for example, future SOAR actions) shall be labeled as simulated in their output and documentation.
@@ -236,7 +236,7 @@ Version 0.1 is complete only when all of the following hold:
 3. Re-running the pipeline on the same input yields identical results and creates no duplicate events.
 4. At least one `match` rule and one `threshold` rule exist, each with ATT&CK metadata.
 5. Malformed log lines and invalid rules are handled with explicit, tested error behavior.
-6. Continuous integration passes tests and linting.
+6. Continuous integration passes tests and linting on both Linux and Windows.
 7. Every output shows its data origin.
 8. The README status table, this document, and the roadmap reflect the actual state of the code.
 9. No feature is presented as available unless it is tested.
@@ -245,10 +245,10 @@ Version 0.1 is complete only when all of the following hold:
 
 ## 11. Open Points
 
-These points do not block Phase 0 but require a decision before or during v0.1. They are tracked in the project summary and in `ROADMAP.md`.
+These implementation-level choices do not block Phase 0 and are tracked alongside [`ARCHITECTURE.md`](ARCHITECTURE.md#open-decisions) and [`ROADMAP.md`](ROADMAP.md) for resolution at the start of v0.1:
 
-- Final field set of the canonical schema v0.1.
+- Final v0.1 field set of the canonical schema.
 - Selection of ATT&CK release to pin for ID validation.
-- Dedup key and default window for alerts.
+- Default deduplication window and closed-alert behavior for alerts.
 - Choice between standard-library dataclasses and a validation library for schema models.
-- Copyright holder name for the MIT `LICENSE` file.
+- Contract expression in code (protocols or abstract base classes) and SQLite schema migration strategy.
