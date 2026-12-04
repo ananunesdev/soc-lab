@@ -106,7 +106,7 @@ A detection is not necessarily worth a human's attention; an alert is; an incide
 | Suricata integration (`eve.json`) | v0.3 | 📋 Planned |
 | Wazuh integration | v0.4 | 📋 Planned |
 | Sigma rule support | v0.5 | 📋 Planned |
-| SOAR playbooks (dry-run first) | v0.6 | 📋 Planned |
+| SOAR playbooks (dry-run mode only; live actions out of scope) | v0.6 | 📋 Planned |
 | Web dashboard or API | — | 💡 Under evaluation |
 
 The phased plan, deliverables, and exit criteria are in [`docs/ROADMAP.md`](docs/ROADMAP.md).
@@ -130,20 +130,22 @@ None of the following is installed or used yet. The table records intent.
 | Suricata | Network IDS as an event and alert source | v0.3 |
 | Wazuh | Host-based monitoring platform as an event and alert source | v0.4 |
 | Sigma | Vendor-neutral detection rule format | v0.5 |
-| SOAR tooling | Orchestrated response, initially in dry-run mode | v0.6 |
+| SOAR tooling | Orchestrated response in dry-run mode only (no live actions) | v0.6 |
 
-Dependencies are kept to a minimum on purpose. Any addition must be justified in the architecture documentation.
+SOC Lab officially supports running locally on both **Windows and Linux** (Python 3.11+) without Docker, WSL, virtual machines, or external services. Dependencies are kept to a minimum on purpose; any addition must be justified in the architecture documentation.
 
 ---
 
 ## Planned Repository Structure
 
-This layout is a **plan**. At the end of Phase 0 only `README.md` and `docs/` exist.
+This layout is a **plan**. At the end of Phase 0 only the root project files (`README.md`, `LICENSE`, `.gitignore`, `.gitattributes`) and `docs/` exist.
 
 ```
 soc-lab/
 ├── README.md
-├── LICENSE                  # MIT (file to be added)
+├── LICENSE                  # MIT
+├── .gitignore
+├── .gitattributes
 ├── pyproject.toml           # planned, v0.1
 ├── docs/
 │   ├── PROJECT_SCOPE.md
@@ -172,7 +174,7 @@ soc-lab/
 
 This project follows explicit rules so that nothing simulated is mistaken for real:
 
-1. **Every dataset declares its origin.** Each event carries a mandatory `data_origin` attribute with one of three values: `real`, `lab` (captured from a controlled lab environment), or `synthetic` (written or generated artificially).
+1. **Every dataset declares its origin.** Each event carries a mandatory `soclab.data_origin` attribute with one of three values: `real`, `lab` (captured from a controlled lab environment), or `synthetic` (written or generated artificially).
 2. **Origin propagates.** Detections, alerts, incidents, reports, and CLI output inherit and display the origin of the data they were derived from.
 3. **No unmarked fixtures.** Test data and example scenarios must be labeled as synthetic or lab-generated in both their metadata and their documentation.
 4. **No demonstration-only features.** A capability is not presented as available unless it is implemented and tested. Simulated behavior (for example, a dry-run response action) is always labeled as simulated in its output.
@@ -204,6 +206,6 @@ A contribution guide has not been written yet. Until it exists, please open an i
 
 ## License
 
-This project is licensed under the MIT License. The `LICENSE` file will be added to the repository root.
+This project is licensed under the MIT License. See [LICENSE](LICENSE) in the repository root.
 
 MITRE ATT&CK® is a registered trademark of The MITRE Corporation. Suricata, Wazuh, Sigma, and other tools named in this repository are the property of their respective owners; SOC Lab is not affiliated with or endorsed by them.

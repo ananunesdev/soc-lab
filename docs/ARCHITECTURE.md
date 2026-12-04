@@ -77,7 +77,7 @@ This keeps provenance honest and lets the same alert pipeline handle native and 
                    ┌─────────────┐                    ┌──────────────┐     ┌────────────────┐
                    │     CLI     │                    │  Incidents & │     │  Response      │
                    │ run·inspect │                    │  scenarios   │     │  (SOAR, v0.6)  │
-                   │ export      │                    │  (v0.2)      │     │  dry-run first │
+                   │ export      │                    │  (v0.2)      │     │  dry-run only  │
                    └─────────────┘                    └──────────────┘     └────────────────┘
 
    Rules (YAML, ATT&CK-mapped) ───▶ Detection engine        Sigma (v0.5) ───▶ converted into Rules
@@ -85,10 +85,10 @@ This keeps provenance honest and lets the same alert pipeline handle native and 
 
 ### 3.1 Data flow (v0.1)
 
-1. **Collect.** The CLI points a collector at a file and requires a declared data origin. The collector yields raw records with source metadata (file path, offset).
-2. **Parse.** The parser selected for the source converts each raw record into a canonical event, keeps the original line, and assigns a deterministic ID. Unparseable records are counted and reported.
+1. **Collect.** The CLI points a collector at a file, requires both a declared data origin and an explicit `source_id` (reused across re-ingestions), and passes explicit parsing context when needed (for example `--default-year` and `--source-tz`). The collector yields raw records with source metadata (`source_id`, display path, and offset/line position) without relying on execution directories, absolute paths, or temporary identifiers.
+2. **Parse.** The parser selected for the source converts each raw record into a canonical event, normalizes timestamps to UTC ISO 8601, keeps the original line, and assigns a deterministic ID. Unparseable records or records missing required explicit timestamp context are rejected/counted and reported clearly.
 3. **Validate and store.** Events are validated against the schema and written to SQLite. Existing IDs are skipped, making ingestion idempotent.
-4. **Detect.** The engine loads and validates rules, then evaluates them over stored events ordered by event time. Each match becomes a detection.
+4. **Detect.** The engine loads and validates rules, then evaluates them over stored events ordered deterministically by event time (with `log.offset` and `event.id` as tie-breakers). Each rule trigger becomes a detection.
 5. **Alert.** The alert manager groups detections by the deduplication policy and creates or updates alerts.
 6. **Inspect.** The CLI lists, shows, and exports events, detections, and alerts, always displaying data origin.
 
@@ -124,8 +124,8 @@ Contracts are described in prose and tables. The language-level form (for exampl
 
 | Contract | Input | Output | Guarantees |
 |---|---|---|---|
-| **Collector** | A source locator and a declared data origin | A sequence of raw records, each with source metadata (path, offset) | Read-only access; never modifies the source |
-| **Parser** | A raw record | One canonical event, or a structured parse failure | No code evaluation; no network; deterministic output and ID |
+| **Collector** | A source locator, declared data origin, and explicit stable `source_id` | A sequence of raw records, each with stable source metadata (`source_id`, path, offset/line) | Read-only access; never modifies the source; independent of working directory and OS path format |
+| **Parser** | A raw record and explicit timestamp context (`default_year`, `source_tz`) where required | One canonical event, or a structured parse/validation error | No code evaluation; no network; no hidden local timezone fallback; deterministic output and ID |
 | **Rule evaluator** | A validated rule and an ordered stream of events | A sequence of detections | Uses event timestamps only; deterministic; each detection lists its evidence event IDs |
 | **Alert policy** | A stream of detections | Created or updated alerts | Documented dedup key and window; every alert references its detections |
 | **Storage** | Objects of the canonical types | Stored and queryable objects | Idempotent writes by ID; stable ordering; no transformation of content |
@@ -138,20 +138,20 @@ The canonical schema is original to this project. Its field names and nesting ar
 
 ### 6.1 Event fields
 
-Fields marked **core** are required or expected in v0.1. Fields marked **reserved** are named now to prevent conflicts but are not required by any v0.1 parser.
+The table separates two orthogonal properties: **Req.** (`yes` = mandatory on every valid v0.1 event; `no` = optional) and **Tier** (`core` = active in v0.1; `reserved` = named now to avoid future conflicts and not required by v0.1 parsers).
 
 | Field | Type | Req. | Description | Tier |
 |---|---|---|---|---|
-| `@timestamp` | datetime (UTC) | yes | When the event occurred, according to the source, normalized to UTC | core |
-| `event.id` | string | yes | Deterministic identifier (derived from source and content) | core |
-| `event.kind` | keyword | yes | `event` in v0.1; `external_alert` reserved for ingested third-party alerts | core |
-| `event.category` | keyword list | yes | Subset of: `authentication`, `network`, `process`, `file`, `host` | core |
+| `@timestamp` | datetime (UTC ISO 8601) | yes | When the event occurred, normalized to UTC ISO 8601 | core |
+| `event.id` | string | yes | Deterministic identifier derived from explicit `source_id`, position, and raw content hash | core |
+| `event.kind` | keyword | yes | Must be `event` in v0.1 (`external_alert` reserved for v0.3+ third-party alerts) | core |
+| `event.category` | keyword list | yes | Non-empty list from: `authentication`, `network`, `process`, `file`, `host` | core |
 | `event.type` | keyword list | no | Subset of: `info`, `start`, `end`, `allowed`, `denied`, `connection`, `change` | core |
 | `event.action` | keyword | no | What happened, for example `ssh_login` | core |
 | `event.outcome` | keyword | no | `success`, `failure`, `unknown` | core |
 | `event.dataset` | keyword | yes | Source family, for example `linux.auth` | core |
 | `event.original` | string | yes | The raw record exactly as read | core |
-| `event.ingested` | datetime (UTC) | no | When the event was stored | core |
+| `event.ingested` | datetime (UTC ISO 8601) | no | Storage timestamp; excluded from deterministic IDs and golden-file assertions (tests control the clock when verifying it) | core |
 | `message` | string | no | Human-readable summary | core |
 | `host.name` | keyword | no | Host that produced the log | core |
 | `source.ip`, `source.port` | ip, integer | no | Origin of the activity | core |
@@ -160,7 +160,7 @@ Fields marked **core** are required or expected in v0.1. Fields marked **reserve
 | `network.transport`, `network.protocol` | keyword | no | For example `tcp`, `ssh` | reserved |
 | `process.name`, `process.pid`, `process.command_line` | keyword, integer, string | no | Process context | reserved |
 | `file.path` | keyword | no | File context | reserved |
-| `log.file.path`, `log.offset` | keyword, integer | no | Provenance within the source | core |
+| `log.file.path`, `log.offset` | keyword, integer | no | File provenance (expected for file collectors; working directories, OS-specific absolute paths, and temporary IDs never enter `event.id`) | core |
 | `tags` | keyword list | no | Free-form labels | core |
 | `soclab.schema_version` | keyword | yes | Version of this schema | core |
 | `soclab.data_origin` | keyword | yes | `real`, `lab`, or `synthetic` | core |
@@ -170,8 +170,9 @@ Fields marked **core** are required or expected in v0.1. Fields marked **reserve
 ### 6.2 Schema rules
 
 - **Evolution.** The schema carries a version. Adding optional fields is a minor change; renaming or removing fields is a breaking change and requires a migration note.
-- **Time.** All timestamps are normalized to UTC. Parsers that receive timestamps without a year or time zone (common in syslog-style logs) must document and test their assumptions; the assumption must be an explicit input, not a hidden default.
-- **Origin is mandatory.** An event without `soclab.data_origin` is invalid.
+- **Time.** All timestamps are normalized to **UTC in ISO 8601** format. For sources lacking a year or time zone (such as BSD-style Linux `auth.log`), `--default-year` and `--source-tz` must be supplied as explicit inputs. Parsers must never silently fall back to the host local time zone or invent missing temporal data; missing required parameters must fail with a clear error.
+- **Deterministic IDs.** `event.id` is derived from an explicit, stable `source_id`, event position (`log.offset` or line number), and hash of `event.original` — never from working directories, OS-specific absolute paths, temporary identifiers, or `event.ingested`. Because automatic derivation from relative paths or whole-file hashes is ambiguous across working-directory changes, file moves, and appended logs, **v0.1 requires `source_id` to be supplied explicitly** at ingestion (for example `--source-id`) and reused by the caller on re-ingestion. This guarantees idempotent re-ingestion even if the file is moved, renamed, or appended to, while keeping identical lines at different positions distinct.
+- **Origin is mandatory.** An event without `soclab.data_origin` (`real`, `lab`, or `synthetic`) is invalid.
 - **Preserve the original.** `event.original` is always retained so analysts can verify normalization.
 
 ---
@@ -208,7 +209,7 @@ attack:
 ### 7.2 Rule semantics (planned)
 
 - **`match`:** every event that satisfies the selection produces one detection.
-- **`threshold`:** events satisfying the selection are grouped by the `group_by` fields; when the count within the window reaches the threshold, one detection is produced for that group and window. Windows are measured in **event time**.
+- **`threshold`:** events satisfying the selection are sorted deterministically by `@timestamp` (tie-breaking on `log.offset` and `event.id`) and grouped by the `group_by` fields (events missing any `group_by` field do not match). Evaluation uses **non-overlapping event-time windows anchored on the first event of each group**, using half-open intervals `[t0, t0 + window)` (start-inclusive, end-exclusive) so every event belongs to **exactly one** window and boundary events (`@timestamp == t0 + window`) are never double-counted. An event with `@timestamp >= t0 + window` closes the current window and anchors the next window at its own timestamp. **Detections are emitted only when a window closes — including during batch processing** (never mid-window when `threshold.count` is reached): when a window closes (either because an event arrives with `@timestamp >= t0 + window` or because the batch ends for that group), **at most one detection** is emitted if the count in that window is `>= threshold.count` (recording all events in that window as `detection.event_ids` and using the triggering `threshold.count`-th event's `@timestamp`). Windows that close with fewer than `threshold.count` events emit no detection and their events do not carry over into later windows. Windows accept positive durations (`s`, `m`, `h`, `d`).
 - **Validation:** unknown fields, missing required keys, malformed ATT&CK IDs, or invalid values cause the rule file to be rejected with a clear error. No partial loading.
 - **Safety:** rule files are untrusted input and are loaded with a safe YAML loader. Rules contain no executable code. Pattern matching must avoid constructs prone to catastrophic backtracking.
 
@@ -231,7 +232,7 @@ More expressive rule types (sequences, correlation across sources, statistical b
 
 | Attribute | Description |
 |---|---|
-| `detection.id` | Deterministic identifier |
+| `detection.id` | Deterministic identifier derived from `rule.id`, `rule.version`, canonically serialized `detection.group_key` (keys sorted lexicographically with canonical separators, or explicit empty/null representation when ungrouped), and sorted `detection.event_ids` |
 | `rule.id`, `rule.version` | The rule that matched, and its version at evaluation time |
 | `detection.source` | `native` in v0.1; `external` reserved for promoted third-party alerts |
 | `detection.timestamp` | Event time of the triggering event |
@@ -245,7 +246,7 @@ More expressive rule types (sequences, correlation across sources, statistical b
 
 | Attribute | Description |
 |---|---|
-| `alert.id` | Deterministic identifier |
+| `alert.id` | Deterministic identifier derived from `alert.dedup_key` and the opening detection ID (stable across subsequent merges) |
 | `alert.dedup_key` | Rule ID plus the detection group key |
 | `alert.detection_ids` | Detections aggregated into the alert |
 | `alert.first_seen`, `alert.last_seen` | Earliest and latest detection time |
@@ -325,7 +326,7 @@ All integrations are **sources or consumers** attached at module boundaries. The
 | **Suricata** | Source | Collector and parser | Read `eve.json` (JSON Lines). Map relevant record types (for example alert, DNS, HTTP, flow) to canonical events. Suricata alerts are ingested as events with upstream metadata. | v0.3 | 📋 |
 | **Wazuh** | Source | Collector and parser | Ingest Wazuh alert output (file-based first, API access only if justified). Map to canonical events with upstream metadata. | v0.4 | 📋 |
 | **Sigma** | Rule source | Rule loader / converter | Convert Sigma rules into the internal rule format using an explicit field mapping to the canonical schema. Sigma ATT&CK tags map to the `attack` block. Unsupported Sigma features are rejected with a clear message, not ignored. Whether to build the converter or use an existing library is decided in v0.5. | v0.5 | 📋 |
-| **SOAR** | Consumer | `response` module | Playbooks triggered by alerts or incidents. Execution modes: `dry_run` (default) and `live`. Only `dry_run` is in scope initially; every dry-run output is labeled as simulated. | v0.6 | 📋 |
+| **SOAR** | Consumer | `response` module | Playbooks triggered by alerts or incidents. Execution in v0.6 is strictly `dry_run` only; every output is labeled as simulated. Live actions are out of scope and require a separate scope decision. | v0.6 | 📋 |
 
 Why this order: Suricata's `eve.json` is a documented JSON format that does not require running infrastructure to study; Wazuh needs more setup and a broader field mapping; Sigma depends on a stable canonical schema; SOAR depends on stable alerts and incidents.
 
@@ -345,7 +346,7 @@ Testing is part of the architecture because the first release must be functional
 | **Property / robustness** | Verify behavior with malformed or hostile input | Empty files, binary data, extremely long lines, unusual timestamps |
 | **Idempotency / determinism** | Verify repeatability | Running twice yields identical results and no duplicates |
 
-All fixtures are labeled `synthetic` or `lab`. Tests require no network and no external services.
+All fixtures are labeled `synthetic` or `lab`. Tests require no network and no external services, and must pass on both **Windows and Linux** (using `pathlib.Path`, explicit `encoding="utf-8"`, and deterministic SQLite connection closure). Test suites must verify correct handling of input files with both LF (`\n`) and CRLF (`\r\n`) line endings on both platforms without imposing unnecessary manual conversions, and must control the clock whenever deterministic assertions involve storage timestamps such as `event.ingested`. Integration phases (Suricata v0.3, Wazuh v0.4, Sigma v0.5) are tested 100% offline using labeled fixtures without requiring installed daemons.
 
 ---
 
@@ -365,7 +366,7 @@ All fixtures are labeled `synthetic` or `lab`. Tests require no network and no e
 | AD-10 | Integrations as sources and consumers, never dependencies | Project stays usable without any external tool | Integrations must adapt to the core, not the reverse |
 | AD-11 | Third-party alerts ingested as events with upstream metadata | Preserves provenance | Adds a promotion step for unified alerting |
 | AD-12 | Mandatory `data_origin` on every record | Prevents synthetic or simulated data from being mistaken for real | Extra input required at ingestion |
-| AD-13 | SOAR starts as dry-run only | Safe, testable, honest | No real response capability early on |
+| AD-13 | SOAR in v0.6 is dry-run only (live actions out of scope) | Safe, testable, honest; avoids unintended system modifications | No real response capability in approved roadmap |
 
 ### Open decisions
 
@@ -375,7 +376,6 @@ All fixtures are labeled `synthetic` or `lab`. Tests require no network and no e
 | ATT&CK release to pin for ID validation | Start of v0.1 implementation |
 | Default deduplication window and behavior for already-closed alerts | Alert module implementation |
 | Dataclasses versus a validation library for schema models | Start of v0.1 implementation |
-| Timestamp handling for syslog-style logs lacking year or time zone | Auth log parser implementation |
 | Contract expression in code (protocols or abstract base classes) | Start of v0.1 implementation |
 | Migration approach for SQLite schema changes | Storage implementation |
 
